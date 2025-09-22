@@ -1,0 +1,26 @@
+### GIT Ignore File
+### Updated 01.04.2022 (fabien.bruchez)
+### Reference = https://github.com/github/gitignore 
+.git/
+
+# Vagran
+.vagrant/
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+pyenv
+
+# Jupyter notebooks
+.ipynb_checkpoints
+*/.ipynb_checkpoints/*
+
+# Desktop OS
+.DS_Store
+desktop.ini
+*.tmp
+Thumbs.db
+
+# Student Custom
+
