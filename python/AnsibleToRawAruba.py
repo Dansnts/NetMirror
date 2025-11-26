@@ -149,6 +149,131 @@ def supprimer_active_gateway_l3(config: str) -> str:
     return "\n".join(lignes_filtrees)
 
 
+def supprimer_vsf(config: str) -> str:
+    """
+    @brief Supprime les blocs de configuration VSF (Virtual Switching Framework).
+
+    VSF n'est pas applicable dans un environnement virtualisé EVE-NG.
+    Supprime les blocs du type :
+    vsf member 1
+        type jl659a
+
+    @param config Configuration brute.
+    @return Configuration sans les blocs VSF.
+    """
+    lignes = config.splitlines()
+    lignes_filtrees = []
+    skip_until_unindent = False
+
+    for ligne in lignes:
+        # Détecter le début d'un bloc vsf member
+        if re.match(r"^vsf\s+member\s+\d+", ligne):
+            skip_until_unindent = True
+            continue
+
+        # Si on skip un bloc VSF, attendre la fin (ligne non indentée)
+        if skip_until_unindent:
+            if ligne and not ligne.startswith(" ") and not ligne.startswith("\t"):
+                skip_until_unindent = False
+            else:
+                continue
+
+        lignes_filtrees.append(ligne)
+
+    return "\n".join(lignes_filtrees)
+
+
+def supprimer_client_track_ip(config: str) -> str:
+    """
+    @brief Supprime les lignes 'client track ip'.
+
+    Cette commande n'est pas supportée sur les switches virtuels EVE-NG.
+
+    @param config Configuration brute.
+    @return Configuration sans les lignes client track ip.
+    """
+    lignes = config.splitlines()
+    lignes_filtrees = []
+
+    for ligne in lignes:
+        # Ignorer les lignes contenant 'client track ip'
+        if "client track ip" in ligne.strip():
+            continue
+        lignes_filtrees.append(ligne)
+
+    return "\n".join(lignes_filtrees)
+
+
+def supprimer_commandes_non_supportees(config: str) -> str:
+    """
+    @brief Supprime les commandes non supportées sur les switches virtuels EVE-NG.
+
+    Supprime les lignes suivantes :
+    - ip source-interface ubt
+    - ip dhcp (standalone dans interface vlan)
+    - no ipv6 dhcp (standalone dans interface vlan)
+    - replication-mode (dans interface vxlan)
+
+    @param config Configuration brute.
+    @return Configuration sans les commandes non supportées.
+    """
+    lignes = config.splitlines()
+    lignes_filtrees = []
+
+    for ligne in lignes:
+        ligne_stripped = ligne.strip()
+
+        # Ignorer ip source-interface ubt
+        if "ip source-interface ubt" in ligne_stripped:
+            continue
+
+        # Ignorer replication-mode
+        if "replication-mode" in ligne_stripped:
+            continue
+
+        # Ignorer ip dhcp et no ipv6 dhcp (standalone, pas helper-address)
+        if ligne_stripped == "ip dhcp" or ligne_stripped == "no ipv6 dhcp":
+            continue
+
+        lignes_filtrees.append(ligne)
+
+    return "\n".join(lignes_filtrees)
+
+
+def remapper_interfaces(config: str) -> str:
+    """
+    @brief Remplace les numéros d'interfaces physiques pour compatibilité EVE-NG.
+
+    Les switches virtuels AOS-CX sur EVE-NG ont seulement 9 ports réseau (1/1/1 à 1/1/9).
+    Convention :
+    - Ports 1/1/1 à 1/1/5 : Downlinks (accès, devices)
+    - Ports 1/1/6 à 1/1/9 : Uplinks (vers spines, réseau externe)
+
+    Remapping pour les LEAFS :
+    - 1/1/47 → 1/1/8 (uplink vers Spine 1)
+    - 1/1/48 → 1/1/9 (uplink vers Spine 2)
+    - 1/1/49 → 1/1/7 (uplink externe)
+
+    Les SPINES gardent leurs ports 1/1/1-5 pour les downlinks vers les leafs.
+
+    @param config Configuration brute.
+    @return Configuration avec interfaces remappées.
+    """
+    # Dictionnaire de mapping : ancien port → nouveau port
+    port_mapping = {
+        "1/1/47": "1/1/8",
+        "1/1/48": "1/1/9",
+        "1/1/49": "1/1/7",
+    }
+
+    # Remplacer toutes les occurrences
+    config_remapped = config
+    for ancien_port, nouveau_port in port_mapping.items():
+        config_remapped = config_remapped.replace(ancien_port, nouveau_port)
+
+    return config_remapped
+
+
 def filtrer_vxlans(config: str, vxlan_config: dict = None) -> str:
     """
     @brief Filtre les VXLANs pour ne garder que ceux spécifiés.
@@ -157,6 +282,7 @@ def filtrer_vxlans(config: str, vxlan_config: dict = None) -> str:
     1. Les blocs vlan X (avec leur contenu vxlan vni Y, client track ip, etc.)
     2. Les sous-blocs vlan X dans evpn (avec rd, route-target, etc.)
     3. Les blocs interface vlan X
+    4. Les blocs vni X dans interface vxlan (NOUVEAU)
 
     @param config Configuration brute.
     @param vxlan_config Dictionnaire avec 'vxlans' (liste des VNI) et 'vlans' (liste des VLANs à conserver).
@@ -171,13 +297,40 @@ def filtrer_vxlans(config: str, vxlan_config: dict = None) -> str:
     if not vxlans_to_keep and not vlans_to_keep:
         return config
 
-    # Première passe : identifier les VLANs avec leur VNI
+    # Première passe : identifier les VLANs avec leur VNI + mapper VNI->VLAN dans interface vxlan
     lignes = config.splitlines()
     vlans_avec_vxlan = {}  # {vlan_id: vni}
+    vni_vers_vlan = {}  # {vni: vlan_id} pour les blocs vni dans interface vxlan
 
     i = 0
+    dans_interface_vxlan = False
     while i < len(lignes):
         ligne = lignes[i]
+
+        # Détecter interface vxlan
+        if re.match(r"^interface\s+vxlan\s+\d+", ligne):
+            dans_interface_vxlan = True
+            i += 1
+            continue
+
+        # Sortir de interface vxlan si ligne non indentée
+        if dans_interface_vxlan and ligne and not ligne.startswith(" ") and not ligne.startswith("\t"):
+            dans_interface_vxlan = False
+
+        # Dans interface vxlan, mapper vni X -> vlan Y
+        if dans_interface_vxlan:
+            match_vni = re.match(r"^\s+vni\s+(\d+)", ligne)
+            if match_vni:
+                vni_id = int(match_vni.group(1))
+                # Chercher le vlan dans la ligne suivante
+                if i + 1 < len(lignes):
+                    match_vlan_in_vni = re.search(r"vlan\s+(\d+)", lignes[i + 1])
+                    if match_vlan_in_vni:
+                        vlan_id = int(match_vlan_in_vni.group(1))
+                        vni_vers_vlan[vni_id] = vlan_id
+                        vlans_avec_vxlan[vlan_id] = vni_id
+
+        # Détecter blocs vlan X au niveau 0
         match_vlan = re.match(r"^vlan\s+(\d+)", ligne)
         if match_vlan:
             vlan_id = int(match_vlan.group(1))
@@ -194,11 +347,14 @@ def filtrer_vxlans(config: str, vxlan_config: dict = None) -> str:
                 vlans_avec_vxlan[vlan_id] = vni
         i += 1
 
-    # Déterminer quels VLANs garder
+    # Déterminer quels VLANs/VNI garder
     vlans_a_garder = set()
+    vnis_a_garder = set()
+
     for vlan_id, vni in vlans_avec_vxlan.items():
         if (vxlans_to_keep and vni in vxlans_to_keep) or (vlans_to_keep and vlan_id in vlans_to_keep):
             vlans_a_garder.add(vlan_id)
+            vnis_a_garder.add(vni)
 
     # Ajouter les VLANs sans VXLAN s'ils sont dans vlans_to_keep
     if vlans_to_keep:
@@ -211,10 +367,37 @@ def filtrer_vxlans(config: str, vxlan_config: dict = None) -> str:
     i = 0
     skip_until_unindent = False
     dans_evpn = False
-    niveau_indent = 0
+    dans_interface_vxlan = False
+    indent_level_to_resume = -1  # Niveau d'indentation pour reprendre après skip
 
     while i < len(lignes):
         ligne = lignes[i]
+
+        # Calculer le niveau d'indentation de la ligne courante
+        if ligne.strip():
+            current_indent = len(ligne) - len(ligne.lstrip(' '))
+        else:
+            current_indent = 999  # Ligne vide
+
+        # Si on skip et qu'on atteint le niveau d'indentation de reprise, arrêter le skip
+        if skip_until_unindent and ligne.strip():
+            if current_indent <= indent_level_to_resume:
+                skip_until_unindent = False
+                indent_level_to_resume = -1
+            else:
+                i += 1
+                continue
+
+        # Détecter le bloc interface vxlan
+        if re.match(r"^interface\s+vxlan\s+\d+", ligne):
+            dans_interface_vxlan = True
+            lignes_filtrees.append(ligne)
+            i += 1
+            continue
+
+        # Sortir du bloc interface vxlan si ligne non indentée
+        if dans_interface_vxlan and ligne.strip() and current_indent == 0:
+            dans_interface_vxlan = False
 
         # Détecter le bloc evpn global
         if re.match(r"^evpn\s*$", ligne):
@@ -224,16 +407,24 @@ def filtrer_vxlans(config: str, vxlan_config: dict = None) -> str:
             continue
 
         # Sortir du bloc evpn si ligne non indentée
-        if dans_evpn and ligne and not ligne.startswith(" ") and not ligne.startswith("\t"):
+        if dans_evpn and ligne.strip() and current_indent == 0:
             dans_evpn = False
 
-        # Si on skip un bloc, attendre la fin
-        if skip_until_unindent:
-            if ligne and not ligne.startswith(" ") and not ligne.startswith("\t"):
-                skip_until_unindent = False
-            else:
-                i += 1
-                continue
+        # Bloc vni X dans interface vxlan
+        if dans_interface_vxlan:
+            match_vni = re.match(r"^\s+vni\s+(\d+)", ligne)
+            if match_vni:
+                vni_id = int(match_vni.group(1))
+                if vni_id not in vnis_a_garder:
+                    # Skipper ce bloc vni (indentation 4) et tout ce qui suit avec indentation > 4
+                    skip_until_unindent = True
+                    indent_level_to_resume = 4
+                    i += 1
+                    continue
+                else:
+                    lignes_filtrees.append(ligne)
+                    i += 1
+                    continue
 
         # Bloc vlan X (niveau 0)
         match_vlan = re.match(r"^vlan\s+(\d+)", ligne)
@@ -241,6 +432,7 @@ def filtrer_vxlans(config: str, vxlan_config: dict = None) -> str:
             vlan_id = int(match_vlan.group(1))
             if vlan_id not in vlans_a_garder:
                 skip_until_unindent = True
+                indent_level_to_resume = 0
                 i += 1
                 continue
             else:
@@ -254,6 +446,7 @@ def filtrer_vxlans(config: str, vxlan_config: dict = None) -> str:
             vlan_id = int(match_vlan_evpn.group(1))
             if vlan_id not in vlans_a_garder:
                 skip_until_unindent = True
+                indent_level_to_resume = 4
                 i += 1
                 continue
             else:
@@ -267,6 +460,7 @@ def filtrer_vxlans(config: str, vxlan_config: dict = None) -> str:
             vlan_id = int(match_interface_vlan.group(1))
             if vlan_id not in vlans_a_garder:
                 skip_until_unindent = True
+                indent_level_to_resume = 0
                 i += 1
                 continue
             else:
@@ -281,7 +475,6 @@ def filtrer_vxlans(config: str, vxlan_config: dict = None) -> str:
     return "\n".join(lignes_filtrees)
 
 
-def filtrer_vxlans_old(config: str, vxlan_config: dict = None) -> str:
     """
     @brief Filtre les VXLANs pour ne garder que ceux spécifiés.
 
@@ -532,6 +725,10 @@ def modifier_contenu(texte: str, vxlan_config: dict = None) -> str:
     - Extrait la configuration via @ref extraire_config.
     - Supprime les mots de passe admin.
     - Supprime les lignes 'active-gateway l3-src-mac'.
+    - Supprime les blocs VSF (Virtual Switching Framework).
+    - Supprime les lignes 'client track ip'.
+    - Supprime les commandes non supportées (ubt, dhcp standalone, replication-mode).
+    - Remappe les interfaces pour compatibilité EVE-NG (1/1/47→1/1/8, 1/1/48→1/1/9, 1/1/49→1/1/7).
     - Filtre les VXLANs selon la configuration.
     - Reconstruit le fichier final avec le préfixe :
       ```
@@ -550,6 +747,10 @@ def modifier_contenu(texte: str, vxlan_config: dict = None) -> str:
     # Appliquer les filtres et nettoyages
     config = supprimer_mot_de_passe_admin(config)
     config = supprimer_active_gateway_l3(config)
+    config = supprimer_vsf(config)
+    config = supprimer_client_track_ip(config)
+    config = supprimer_commandes_non_supportees(config)
+    config = remapper_interfaces(config)
     config = filtrer_vxlans(config, vxlan_config)
 
     nouveau_contenu = f"""!Version AOS-CX {version}
@@ -720,6 +921,9 @@ if __name__ == "__main__":
         print("  ✓ Nettoyage des métadonnées Ansible")
         print("  ✓ Suppression des mots de passe admin")
         print("  ✓ Suppression de 'active-gateway l3-src-mac'")
+        print("  ✓ Suppression des blocs VSF")
+        print("  ✓ Suppression des commandes non supportées (ubt, dhcp, replication-mode)")
+        print("  ✓ Remapping des interfaces pour EVE-NG (1/1/47→1/1/8, 1/1/48→1/1/9, 1/1/49→1/1/7)")
         print("  ✓ Filtrage des VXLANs (max 32)")
         print()
 
