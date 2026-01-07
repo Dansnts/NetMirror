@@ -7,7 +7,7 @@ Documentation technique complete pour le toolkit de migration Physical to Virtua
 ## Table des matieres
 
 1. [Vue d'ensemble](#vue-densemble)
-2. [P2V_Complete.py - Orchestration](#p2v_completepy---orchestration)
+2. [P2V.py - Orchestration](#P2Vpy---orchestration)
 3. [ArubaConfigCleaner.py - Nettoyage](#arubaconfigcleanerpy---nettoyage)
 4. [LLDPToUNL.py - Generation topologie](#lldptounlpy---generation-topologie)
 5. [Configuration VXLAN](#configuration-vxlan)
@@ -71,7 +71,7 @@ Ces limitations sont **NON CONTOURNABLES**.
 
 ---
 
-## P2V_Complete.py - Orchestration
+## P2V.py - Orchestration
 
 ### Description
 
@@ -87,7 +87,7 @@ Script principal qui orchestre le workflow P2V complet automatiquement.
 ### Usage
 
 ```bash
-python3 python/phy2vir/P2V_Complete.py <dossier_input> [fichier_output.unl]
+python3 python/phy2vir/P2V.py <dossier_input> [fichier_output.unl]
 ```
 
 **Parametres:**
@@ -112,13 +112,13 @@ data/mon-lab/                    # <dossier_input>
 
 **Exemple basique:**
 ```bash
-python3 python/phy2vir/P2V_Complete.py data/lab1
+python3 python/phy2vir/P2V.py data/lab1
 # Genere: lab-ready.unl
 ```
 
 **Exemple personnalise:**
 ```bash
-python3 python/phy2vir/P2V_Complete.py data/lab1 mon-lab.unl
+python3 python/phy2vir/P2V.py data/lab1 mon-lab.unl
 # Genere: mon-lab.unl
 ```
 
@@ -130,7 +130,7 @@ cp /chemin/configs/*.conf data/lab1/configs/
 cp /chemin/lldp/lldp-*.conf data/lab1/lldp/
 
 # 2. Conversion P2V
-python3 python/phy2vir/P2V_Complete.py data/lab1 lab1.unl
+python3 python/phy2vir/P2V.py data/lab1 lab1.unl
 
 # 3. Importer dans EVE-NG
 # lab1.unl contient topologie + configs embarquees
@@ -217,14 +217,14 @@ Solution: Verifier format fichiers LLDP.
 ```bash
 #!/bin/bash
 for lab in lab1 lab2 lab3; do
-    python3 python/phy2vir/P2V_Complete.py "data/$lab" "output/$lab.unl"
+    python3 python/phy2vir/P2V.py "data/$lab" "output/$lab.unl"
 done
 ```
 
 **Pipeline CI/CD:**
 ```yaml
 - name: Convert P2V
-  run: python3 python/phy2vir/P2V_Complete.py data/$LAB_NAME output/$LAB_NAME.unl
+  run: python3 python/phy2vir/P2V.py data/$LAB_NAME output/$LAB_NAME.unl
 ```
 
 ---
