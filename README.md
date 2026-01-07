@@ -315,6 +315,8 @@ Construire une automation pour importer topologie et configuration depuis Switch
 
 | Version | Date | Auteur | Changements |
 |---------|------|--------|---------|
+| 1.1 | 2026-01-07 | Dani Faria dos Santos | Ajout d'un pré-version d'un Cleaner de fichier brute Arista |
+| 1.0 | 2026-01-07 | Fabien Bruchez | exemples configs Arista |
 | 1.0 | 2026-01-07 | Dani Faria dos Santos | Workflow P2V automatise complet (P2V_Complete.py), documentation technique complete, restructuration fichiers (phy2vir/) |
 | 0.4 | 2025-12-11 | Dani Faria dos Santos | Generateur UNL de base (LLDPToUNL), reorganisation structure projet, ajout configs switches |
 | 0.3 | 2025-11-26 | Dani Faria dos Santos | Export Raw vers Aruba fonctionnel, connectivite reseau validee, support filtrage VXLAN via YAML |
