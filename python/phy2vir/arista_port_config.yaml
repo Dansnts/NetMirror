@@ -1,0 +1,18 @@
+# Configuration port mapping pour Arista vEOS
+
+# Switches Arista vEOS sur EVE-NG ont generalement 8 ports Ethernet + Management1
+# Format des ports: Ethernet1, Ethernet2, ..., Ethernet8
+
+# Port mapping: ancien_port -> nouveau_port
+# Les ports hauts physiques sont remappes vers ports bas virtuels
+
+port_mapping:
+  # Exemple: ports hauts 31-34 vers ports 7-8
+  Ethernet31/1: Ethernet7
+  Ethernet32/1: Ethernet8
+  Ethernet33: Ethernet7
+  Ethernet34: Ethernet8
+
+# Note: Adapter selon votre topologie physique
+# Garder ports 1-6 pour downlinks/access
+# Utiliser ports 7-8 pour uplinks
