@@ -1,0 +1,150 @@
+---
+- name: "Physical to Virtual (P2V) - Conversion complète pour EVE-NG"
+  hosts: localhost
+  gather_facts: false
+
+  vars:
+    # Dossier contenant les configs et LLDP
+    input_dir: "{{ playbook_dir }}/data/lab"
+
+    # Fichier UNL de sortie
+    output_unl: "{{ playbook_dir }}/output/lab-ready.unl"
+
+    # Dossiers intermédiaires
+    temp_dir: "{{ playbook_dir }}/.temp"
+    converted_configs_dir: "{{ temp_dir }}/converted_configs"
+
+    # Scripts Python
+    ansible_script: "{{ playbook_dir }}/AnsibleToRawAruba.py"
+    lldp_script: "{{ playbook_dir }}/LLDPToUNL.py"
+
+  tasks:
+    - name: "Afficher le banner"
+      debug:
+        msg: |
+          ============================================================
+          === Conversion P2V Complète pour EVE-NG ===
+          ============================================================
+          Input  : {{ input_dir }}
+          Output : {{ output_unl }}
+          ============================================================
+
+    - name: "Valider la structure du dossier input"
+      block:
+        - name: "Vérifier que le dossier input existe"
+          stat:
+            path: "{{ input_dir }}"
+          register: input_dir_stat
+          failed_when: not input_dir_stat.stat.exists
+
+        - name: "Vérifier le dossier configs/"
+          stat:
+            path: "{{ input_dir }}/configs"
+          register: configs_dir_stat
+          failed_when: not configs_dir_stat.stat.exists
+
+        - name: "Vérifier le dossier lldp/"
+          stat:
+            path: "{{ input_dir }}/lldp"
+          register: lldp_dir_stat
+          failed_when: not lldp_dir_stat.stat.exists
+
+        - name: "Compter les fichiers de config"
+          find:
+            paths: "{{ input_dir }}/configs"
+            patterns: "*.conf"
+          register: config_files
+
+        - name: "Compter les fichiers LLDP"
+          find:
+            paths: "{{ input_dir }}/lldp"
+            patterns: "lldp-*.conf"
+          register: lldp_files
+
+        - name: "Afficher le résumé de validation"
+          debug:
+            msg: |
+              ✓ Validation réussie:
+                - {{ config_files.matched }} fichier(s) de config trouvé(s)
+                - {{ lldp_files.matched }} fichier(s) LLDP trouvé(s)
+
+    - name: "Créer les dossiers temporaires"
+      file:
+        path: "{{ item }}"
+        state: directory
+        mode: '0755'
+      loop:
+        - "{{ temp_dir }}"
+        - "{{ converted_configs_dir }}"
+        - "{{ output_unl | dirname }}"
+
+    - name: "ÉTAPE 1/3: Conversion des configurations"
+      debug:
+        msg: |
+          ============================================================
+          ÉTAPE 1/3: Conversion des configurations
+          ============================================================
+
+    - name: "Lancer AnsibleToRawAruba.py"
+      command:
+        cmd: >
+          python3 {{ ansible_script }}
+          {{ input_dir }}/configs
+          {{ converted_configs_dir }}
+      register: conversion_result
+
+    - name: "Afficher le résultat de la conversion"
+      debug:
+        var: conversion_result.stdout_lines
+
+    - name: "ÉTAPE 2/3: Génération du fichier UNL"
+      debug:
+        msg: |
+          ============================================================
+          ÉTAPE 2/3: Génération du fichier UNL
+          ============================================================
+
+    - name: "Lancer LLDPToUNL.py avec configs embarquées"
+      command:
+        cmd: >
+          python3 {{ lldp_script }}
+          {{ input_dir }}/lldp
+          {{ output_unl }}
+          {{ converted_configs_dir }}
+      register: unl_generation_result
+
+    - name: "Afficher le résultat de la génération UNL"
+      debug:
+        var: unl_generation_result.stdout_lines
+
+    - name: "Vérifier que le fichier UNL a été créé"
+      stat:
+        path: "{{ output_unl }}"
+      register: unl_file_stat
+      failed_when: not unl_file_stat.stat.exists
+
+    - name: "ÉTAPE 3/3: Résumé"
+      debug:
+        msg: |
+          ============================================================
+          ✓ CONVERSION P2V TERMINÉE AVEC SUCCÈS!
+          ============================================================
+
+          Fichier UNL prêt à importer dans EVE-NG:
+            → {{ output_unl }}
+
+          Taille du fichier: {{ (unl_file_stat.stat.size / 1024) | round(2) }} KB
+
+          Import dans EVE-NG:
+            1. Ouvrir EVE-NG
+            2. Import → Browse → Sélectionner le fichier .unl
+            3. Démarrer les switches
+            4. Les configs sont déjà chargées! ✓
+
+          ============================================================
+
+    - name: "Nettoyer les fichiers temporaires"
+      file:
+        path: "{{ temp_dir }}"
+        state: absent
+      when: cleanup_temp | default(true) | bool
