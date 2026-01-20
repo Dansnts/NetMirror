@@ -1,33 +1,42 @@
 # SDN P2V EVE-NG - Documentation Complete
 
-Documentation technique complete pour le toolkit de migration Physical to Virtual.
+Documentation technique pour le toolkit de migration Physical to Virtual.
 
 ---
 
 ## Table des matieres
 
 1. [Vue d'ensemble](#vue-densemble)
-2. [P2V.py - Orchestration](#P2Vpy---orchestration)
-3. [ArubaConfigCleaner.py - Nettoyage](#arubaconfigcleanerpy---nettoyage)
-4. [LLDPToUNL.py - Generation topologie](#lldptounlpy---generation-topologie)
-5. [Configuration VXLAN](#configuration-vxlan)
-6. [Troubleshooting](#troubleshooting)
-7. [Best Practices](#best-practices)
+2. [P2V.py - Orchestration](#p2vpy---orchestration)
+3. [ArubaConfigCleaner.py - Nettoyage Aruba](#arubaconfigcleanerpy---nettoyage-aruba)
+4. [AristaConfigCleaner.py - Nettoyage Arista](#aristaconfigcleanerpy---nettoyage-arista)
+5. [LLDPToUNL.py - Generation topologie](#lldptounlpy---generation-topologie)
+6. [Configuration VXLAN](#configuration-vxlan)
+7. [Troubleshooting](#troubleshooting)
 
 ---
 
 ## Vue d'ensemble
+
+### Scripts disponibles
+
+| Script | Lignes | Description |
+|--------|--------|-------------|
+| P2V.py | 78 | Orchestration workflow complet Aruba |
+| ArubaConfigCleaner.py | 166 | Nettoyage configs Aruba AOS-CX |
+| AristaConfigCleaner.py | 120 | Nettoyage configs Arista EOS |
+| LLDPToUNL.py | 150 | Generation fichier UNL depuis LLDP |
 
 ### Convention de nommage
 
 **CRITIQUE:** Les fichiers doivent suivre ces conventions:
 
 ```
-Config physique brute:  SWB-CHE-LAB-1.conf
-Fichier LLDP:           lldp-SWB-CHE-LAB-1.conf
+Config physique:  SWB-CHE-LAB-1.conf
+Fichier LLDP:     lldp-SWB-CHE-LAB-1.conf
 ```
 
-Le nom de base (ex: `SWB-CHE-LAB-1`) doit etre identique.
+Le nom de base doit etre identique.
 
 ### Workflow complet
 
@@ -36,13 +45,12 @@ Le nom de base (ex: `SWB-CHE-LAB-1`) doit etre identique.
          |
          v
 [Collecte des donnees]
-  show running-config -> SWB-CHE-LAB-1.conf
-  show lldp neighbor-info detail -> lldp-SWB-CHE-LAB-1.conf
+  show running-config -> SWITCH.conf
+  show lldp neighbor-info detail -> lldp-SWITCH.conf
          |
          v
-[ArubaConfigCleaner.py]
-  - Nettoie configs physiques brutes
-  - Supprime commandes non supportees
+[ArubaConfigCleaner.py / AristaConfigCleaner.py]
+  - Nettoie configs physiques
   - Remappe ports (47->8, 48->9, 49->7)
   - Filtre VXLANs (max 32)
          |
@@ -50,22 +58,20 @@ Le nom de base (ex: `SWB-CHE-LAB-1`) doit etre identique.
 [LLDPToUNL.py]
   - Parse fichiers LLDP
   - Construit topologie
-  - Genere fichier UNL
   - Injecte configs en base64
          |
          v
-[Fichier UNL final]
+[Fichier UNL + ZIP]
   - Import dans EVE-NG
-  - Topologie + configs precharges
 ```
 
 ### Limitations critiques
 
-| Resource | Limite | Type |
-|----------|--------|------|
-| Ports management | 1 | Hardware |
-| Ports reseau | 9 (1/1/1 a 1/1/9) | Hardware |
-| VXLANs | 32 maximum | Hardware |
+| Resource | Limite |
+|----------|--------|
+| Ports management | 1 |
+| Ports reseau | 9 (1/1/1 a 1/1/9) |
+| VXLANs | 32 maximum |
 
 Ces limitations sont **NON CONTOURNABLES**.
 
@@ -75,228 +81,143 @@ Ces limitations sont **NON CONTOURNABLES**.
 
 ### Description
 
-Script principal qui orchestre le workflow P2V complet automatiquement.
+Script principal qui orchestre le workflow P2V complet pour Aruba AOS-CX.
 
 **Etapes automatisees:**
 1. Validation structure dossiers
 2. Nettoyage configs (ArubaConfigCleaner.py)
 3. Generation topologie (LLDPToUNL.py)
-4. Injection configs base64
-5. Production fichier UNL final
+4. Compression ZIP
 
 ### Usage
 
 ```bash
-python3 python/phy2vir/P2V.py <dossier_input> [fichier_output.unl]
+python3 python/phy2vir/P2V.py <dossier_input> [output.unl]
 ```
 
 **Parametres:**
 - `<dossier_input>`: Dossier contenant `configs/` et `lldp/` (REQUIS)
-- `[fichier_output.unl]`: Nom fichier UNL de sortie (optionnel, defaut: `lab-ready.unl`)
+- `[output.unl]`: Fichier UNL de sortie (defaut: `lab-ready.unl`)
 
-### Structure requise du dossier input
+### Structure requise
 
 ```
-data/mon-lab/                    # <dossier_input>
-|-- configs/                     # Configs physiques brutes
+data/mon-lab/
+|-- configs/
 |   |-- SWB-CHE-LAB-1.conf
-|   |-- SWB-CHE-LAB-2.conf
-|   `-- SWC-CHE-LAB-1.conf
-`-- lldp/                        # Fichiers LLDP correspondants
+|   `-- SWB-CHE-LAB-2.conf
+`-- lldp/
     |-- lldp-SWB-CHE-LAB-1.conf
-    |-- lldp-SWB-CHE-LAB-2.conf
-    `-- lldp-SWC-CHE-LAB-1.conf
+    `-- lldp-SWB-CHE-LAB-2.conf
 ```
 
-### Exemples
+### Exemple
 
-**Exemple basique:**
 ```bash
-python3 python/phy2vir/P2V.py data/lab1
-# Genere: lab-ready.unl
+python3 python/phy2vir/P2V.py python/phy2vir/data mon-lab.unl
 ```
 
-**Exemple personnalise:**
-```bash
-python3 python/phy2vir/P2V.py data/lab1 mon-lab.unl
-# Genere: mon-lab.unl
+**Sortie:**
+- `mon-lab.unl` - Fichier topologie avec configs base64
+- `mon-lab.zip` - Archive prete pour import EVE-NG
+
+### Sortie type
+
 ```
+============================================================
+=== Conversion P2V Complete ===
+============================================================
 
-**Workflow complet:**
-```bash
-# 1. Preparer donnees
-mkdir -p data/lab1/{configs,lldp}
-cp /chemin/configs/*.conf data/lab1/configs/
-cp /chemin/lldp/lldp-*.conf data/lab1/lldp/
+Input: python/phy2vir/data
+Output: mon-lab.unl
 
-# 2. Conversion P2V
-python3 python/phy2vir/P2V.py data/lab1 lab1.unl
-
-# 3. Importer dans EVE-NG
-# lab1.unl contient topologie + configs embarquees
-```
-
-### Sortie du script
-
-**Validation:**
-```
 ============================================================
 Validation du dossier input
 ============================================================
 
-[OK] 7 fichier(s) de config trouve(s)
-[OK] 7 fichier(s) LLDP trouve(s)
-[OK] Structure du dossier valide
-```
+[OK] 7 fichier(s) configs
+[OK] 6 fichier(s) lldp
 
-**Etape 1 - Nettoyage:**
-```
+[OK] Structure valide
+
 ============================================================
-ETAPE 1/3: Nettoyage des configurations
+ETAPE 1/4: Nettoyage des configurations
 ============================================================
 
-Modification du fichier : data/lab1/configs/SWB-CHE-LAB-1.conf
-Fichier sauvegarde dans : /tmp/p2v_xxx/converted_configs/SWB-CHE-LAB-1.conf
+[OK] SWB-CHE-LAB-1.conf
+[OK] SWB-CHE-LAB-2.conf
 ...
-[OK] Configs nettoyees
-```
 
-**Etape 2 - Generation UNL:**
-```
 ============================================================
-ETAPE 2/3: Generation du fichier UNL
+ETAPE 2/4: Generation du fichier UNL
 ============================================================
 
-[OK] 7 fichier(s) LLDP trouve(s)
-[OK] Fichier UNL genere: lab1.unl
-```
+[OK] 9 switches, 12 liens
 
-**Resultat final:**
-```
 ============================================================
-CONVERSION P2V TERMINEE AVEC SUCCES
+ETAPE 3/4: Compression ZIP
 ============================================================
 
-Fichier UNL pret a importer: /chemin/vers/lab1.unl
+[OK] ZIP: mon-lab.zip (87.73 KB)
 
-Import dans EVE-NG:
-  1. Ouvrir EVE-NG
-  2. Import -> Browse -> Selectionner fichier .unl
-  3. Demarrer switches
-  4. Configs deja chargees
 ============================================================
-```
+CONVERSION P2V TERMINEE
+============================================================
 
-### Gestion des erreurs
+Fichiers:
+  - UNL: /chemin/mon-lab.unl
+  - ZIP: /chemin/mon-lab.zip
 
-**Structure invalide:**
-```
-ERREURS DE VALIDATION:
-  - Dossier configs/ manquant
-  - Dossier lldp/ manquant
-
-Validation echouee
-```
-Solution: Verifier structure et chemins.
-
-**Nettoyage echoue:**
-```
-ERREUR: Erreur lors du nettoyage des configs
-```
-Solution: Verifier validite fichiers configs.
-
-**Generation UNL echouee:**
-```
-ERREUR: Erreur lors de la generation du fichier UNL
-```
-Solution: Verifier format fichiers LLDP.
-
-### Integration
-
-**Script shell:**
-```bash
-#!/bin/bash
-for lab in lab1 lab2 lab3; do
-    python3 python/phy2vir/P2V.py "data/$lab" "output/$lab.unl"
-done
-```
-
-**Pipeline CI/CD:**
-```yaml
-- name: Convert P2V
-  run: python3 python/phy2vir/P2V.py data/$LAB_NAME output/$LAB_NAME.unl
+Import EVE-NG: Import -> Browse -> .zip -> Demarrer
 ```
 
 ---
 
-## ArubaConfigCleaner.py - Nettoyage
+## ArubaConfigCleaner.py - Nettoyage Aruba
 
 ### Description
 
-Nettoie les configurations physiques brutes Aruba AOS-CX pour environnement virtuel EVE-NG.
+Nettoie les configurations Aruba AOS-CX pour environnement virtuel EVE-NG.
 
-### Transformations appliquees
+### Transformations
 
 1. **Extraction config** depuis format Ansible
-2. **Suppression passwords** admin chiffres
-3. **Suppression blocs VSF** (non supporte en virtuel)
-4. **Suppression commandes non supportees:**
+2. **Suppression blocs VSF**
+3. **Suppression commandes non supportees:**
    - `client track ip`
    - `ip source-interface ubt`
    - `replication-mode`
-   - `ip dhcp` / `no ipv6 dhcp` (standalone)
    - `active-gateway l3-src-mac`
-5. **Remapping ports** physiques vers virtuels
-6. **Filtrage VXLAN** (limite 32)
+   - `ip dhcp` / `no ipv6 dhcp`
+4. **Remapping ports**
+5. **Filtrage VXLAN**
 
 ### Usage
 
-**Mode interactif:**
-```bash
-python3 python/phy2vir/ArubaConfigCleaner.py
-```
-
-**Mode ligne de commande:**
 ```bash
 python3 python/phy2vir/ArubaConfigCleaner.py <input> [output_dir] [vxlan_config.yaml]
 ```
 
-**Parametres:**
-- `<input>`: Fichier ou dossier configs brutes (REQUIS)
-- `[output_dir]`: Dossier sortie (optionnel, defaut: `./output`)
-- `[vxlan_config.yaml]`: Config VXLAN (optionnel)
+### Remapping des ports
 
-### Exemples
+| Port physique | Port virtuel | Usage |
+|--------------|--------------|-------|
+| 1/1/47 | 1/1/8 | Uplink Spine 1 |
+| 1/1/48 | 1/1/9 | Uplink Spine 2 |
+| 1/1/49 | 1/1/7 | Uplink externe |
 
-**Dossier complet:**
+### Exemple
+
 ```bash
+# Dossier complet
 python3 python/phy2vir/ArubaConfigCleaner.py configs_brutes/ configs_clean/
+
+# Avec filtrage VXLAN
+python3 python/phy2vir/ArubaConfigCleaner.py configs_brutes/ configs_clean/ vxlan_config.yaml
 ```
 
-**Fichier unique:**
-```bash
-python3 python/phy2vir/ArubaConfigCleaner.py configs_brutes/SWB-CHE-LAB-1.conf
-# Sortie: output/SWB-CHE-LAB-1.conf
-```
+### Format sortie
 
-**Avec filtrage VXLAN:**
-```bash
-python3 python/phy2vir/ArubaConfigCleaner.py configs_brutes/ configs_clean/ custom_vxlan.yaml
-```
-
-### Format entree/sortie
-
-**Entree (config brute Ansible):**
-```
-command: show running-config
-response: Current configuration:
-!Version AOS-CX FL.10.15.1010
-!export-password: default
-hostname SWB-CHE-LAB-1
-...
-```
-
-**Sortie (config propre):**
 ```
 !Version AOS-CX FL.10.15.1010
 auto-confirm
@@ -306,75 +227,81 @@ hostname SWB-CHE-LAB-1
 ...
 ```
 
-### Remapping des ports
+---
 
-**Mapping automatique:**
+## AristaConfigCleaner.py - Nettoyage Arista
 
-| Port physique | Port virtuel | Usage |
-|--------------|--------------|-------|
-| 1/1/47 | 1/1/8 | Uplink Spine 1 |
-| 1/1/48 | 1/1/9 | Uplink Spine 2 |
-| 1/1/49 | 1/1/7 | Uplink externe |
-| 1/1/1-6 | Inchanges | Downlinks/Access |
+### Description
 
-**Convention:**
-- Ports 1-6: Downlinks et access
-- Ports 7-9: Uplinks (spines, externe)
+Nettoie les configurations Arista EOS pour environnement virtuel EVE-NG (vEOS).
 
-### Commandes supprimees
+### Transformations
 
-**VSF (Virtual Switching Framework):**
-```
-vsf member 1
-    type jl659a
-```
-Non applicable en virtuel.
+1. **Extraction config** depuis format Ansible
+2. **Suppression passwords** (username secret, enable secret, etc.)
+3. **Suppression commandes non supportees:**
+   - `service unsupported-transceiver`
+   - `transceiver qsfp`
+   - `no aaa root`
+   - `unsupported speed action`
+   - `unsupported error-correction action`
+   - `passive-interface Ethernet`
+4. **Suppression blocs:**
+   - `aaa group server`
+   - `aaa authentication/authorization`
+   - `radius-server host`
+   - `tacacs-server host`
+   - `system l1`
+5. **Injection `zerotouch disable`** (evite reset hostname)
+6. **Remapping ports**
+7. **Limitation interfaces** (max Ethernet8)
 
-**Client track IP:**
-```
-client track ip vlan 100
-```
-Non supporte sur switches virtuels.
+### Usage
 
-**UBT:**
+```bash
+python3 python/phy2vir/AristaConfigCleaner.py <input> [output_dir] [port_mapping.yaml]
 ```
-ip source-interface ubt vlan 10
-```
-Non supporte sur switches virtuels.
 
-**Replication mode:**
-```
-replication-mode ingress
-```
-Non supporte sur switches virtuels.
+### Remapping des ports (defaut)
 
-**Active gateway L3:**
-```
-active-gateway l3-src-mac
-```
-Cause problemes lors import.
+| Port physique | Port virtuel |
+|--------------|--------------|
+| Ethernet31/1 | Ethernet7 |
+| Ethernet32/1 | Ethernet8 |
+| Ethernet33 | Ethernet7 |
+| Ethernet34 | Ethernet8 |
 
-### Gestion des erreurs
+### Port mapping personnalise
 
-**Fichier YAML invalide:**
-```
-Erreur lors de la lecture du fichier YAML: <details>
-```
-Solution: Verifier syntaxe YAML.
+Creer fichier YAML:
 
-**Aucun fichier trouve:**
+```yaml
+port_mapping:
+  Ethernet31/1: Ethernet7
+  Ethernet32/1: Ethernet8
+  Ethernet49: Ethernet5
+  Ethernet50: Ethernet6
 ```
-Le chemin fourni n'existe pas
-Aucun fichier a traiter trouve
-```
-Solution: Verifier chemin.
 
-**Beaucoup de VXLANs:**
+### Exemple
+
+```bash
+# Dossier complet
+python3 python/phy2vir/AristaConfigCleaner.py arista_configs/ output/
+
+# Avec mapping personnalise
+python3 python/phy2vir/AristaConfigCleaner.py arista_configs/ output/ arista_ports.yaml
 ```
-AVERTISSEMENT: Beaucoup de filtres configures (45 entrees)
-Note: La limite s'applique aux VXLANs resultants
-```
-Solution: Verifier nombre VXLANs final < 32.
+
+### Preservation hostname
+
+Le script preserve les lignes critiques:
+- `hostname`
+- `boot system`
+- `banner motd`
+- `banner login`
+
+Et injecte `zerotouch disable` apres hostname pour eviter le reset de configuration au boot.
 
 ---
 
@@ -382,226 +309,63 @@ Solution: Verifier nombre VXLANs final < 32.
 
 ### Description
 
-Genere fichier UNL (topologie EVE-NG) depuis fichiers LLDP des switches Aruba AOS-CX.
+Genere fichier UNL EVE-NG depuis fichiers LLDP Aruba AOS-CX.
 
 ### Fonctionnalites
 
-1. Parse fichiers LLDP Aruba AOS-CX
-2. Decouvre topologie automatiquement
-3. Genere fichier UNL avec nodes et liens
-4. Injection optionnelle configs base64
-5. Remapping automatique ports
-6. Validation limite 9 ports
-7. Rapport detaille
+- Parse fichiers LLDP
+- Decouvre topologie automatiquement
+- Remapping automatique ports
+- Validation limite 9 ports
+- Injection configs base64
+- Deduplication connexions bidirectionnelles
 
 ### Usage
 
 ```bash
-python3 python/phy2vir/LLDPToUNL.py <dossier_lldp> [fichier_sortie.unl] [dossier_configs]
+python3 python/phy2vir/LLDPToUNL.py <dossier_lldp> [output.unl] [dossier_configs]
 ```
 
-**Parametres:**
-- `<dossier_lldp>`: Dossier fichiers LLDP (REQUIS)
-- `[fichier_sortie.unl]`: Fichier UNL generer (optionnel, defaut: `output_topology.unl`)
-- `[dossier_configs]`: Dossier configs nettoyees pour injection base64 (optionnel)
+### Exemple
 
-### Exemples
-
-**Topologie seule:**
 ```bash
+# Topologie seule
 python3 python/phy2vir/LLDPToUNL.py lldp/ topology.unl
-```
 
-**Topologie + configs:**
-```bash
+# Topologie + configs
 python3 python/phy2vir/LLDPToUNL.py lldp/ topology.unl configs_clean/
-```
-
-**Workflow complet:**
-```bash
-# 1. Nettoyer configs
-python3 python/phy2vir/ArubaConfigCleaner.py configs_brutes/ configs_clean/
-
-# 2. Generer UNL avec configs
-python3 python/phy2vir/LLDPToUNL.py lldp/ lab.unl configs_clean/
 ```
 
 ### Format fichiers LLDP
 
-**Nom fichier:**
-```
-lldp-<NOM_SWITCH>.conf
-```
+**Nom:** `lldp-<NOM_SWITCH>.conf`
 
-**Contenu attendu:**
+**Contenu:**
 ```
-command: show lldp neighbor-info detail
-response: LLDP Neighbor Information
-
----------------------------------
-Port                           : 1/1/1
-Neighbor Chassis-ID            : ec:67:94:6a:2b:00
-Neighbor System-Name           : SWB-CHE-LAB-1
-Neighbor Port-ID               : 1/1/47
-Neighbor Management-Address    : 172.18.0.1
+Port                  : 1/1/1
+Neighbor System-Name  : SWB-CHE-LAB-1
+Neighbor Port-ID      : 1/1/47
+--------------------
+Port                  : 1/1/2
 ...
 ```
 
-### Sortie du script
+### Sortie type
 
-**Decouverte topologie:**
 ```
-============================================================
-=== Generateur UNL depuis LLDP ===
-============================================================
+[OK] 6 fichier(s) LLDP
 
-Recherche fichiers LLDP dans : lldp/
+[OK] 9 switches, 12 liens
 
-[OK] 7 fichier(s) LLDP trouve(s):
-  - lldp-SWB-CHE-LAB-1.conf
-  - lldp-SWB-CHE-LAB-2.conf
+Port remapping:
+  SWB-CHE-LAB-1: 1/1/47 -> 1/1/8
+  SWB-CHE-LAB-1: 1/1/48 -> 1/1/9
   ...
 
-============================================================
-Analyse des fichiers LLDP...
-============================================================
-
-Parsing: lldp-SWB-CHE-LAB-1.conf
-  Connexion: SWB-CHE-LAB-1:1/1/8 <-> Spine-1:1/1/1 (local: 1/1/47->1/1/8)
-  ...
-
-[OK] Topologie decouverte:
-  - Switches   : 7
-  - Connexions : 14
+[OK] Fichier genere: topology.unl
 ```
 
-**Rapport remapping:**
-```
-============================================================
-Remapping des ports effectue (Physical -> Virtual)
-============================================================
-
-SWB-CHE-LAB-1:
-   1/1/47 -> 1/1/8
-   1/1/48 -> 1/1/9
-
-SWB-CHE-LAB-2:
-   1/1/47 -> 1/1/8
-   1/1/48 -> 1/1/9
-...
-============================================================
-```
-
-**Validation limites:**
-```
-============================================================
-Validation des limites de ports EVE-NG
-============================================================
-LIMITATION: Max 9 ports reseau par switch virtuel
-============================================================
-
-[OK] SWB-CHE-LAB-1: 7/9 ports
-[OK] SWB-CHE-LAB-2: 6/9 ports
-[OK] SWC-CHE-LAB-1: 8/9 ports
-[OK] Spine-1: 5/9 ports
-[OK] Spine-2: 5/9 ports
-```
-
-**Chargement configs:**
-```
-============================================================
-Generation du fichier UNL...
-============================================================
-
-Creation des nodes...
-Chargement des configs depuis: configs_clean/
-
-  [OK] Config trouvee: SWB-CHE-LAB-1.conf
-  Node 1: SWB-CHE-LAB-1 @ (100, 100) [config: 1]
-  ...
-```
-
-**Resultat:**
-```
-============================================================
-[OK] Fichier UNL genere avec succes
-Fichier : lab.unl
-Nodes   : 7
-Links   : 14
-============================================================
-```
-
-### Validation limites
-
-**Depassement detecte:**
-```
-============================================================
-AVERTISSEMENT: Limites depassees
-============================================================
-
-Les switches suivants depassent la limite de 9 ports:
-
-  Spine-1: 12 ports utilises
-     Ports: 1/1/1, 1/1/2, 1/1/3, 1/1/4, 1/1/5, 1/1/6, 1/1/7, 1/1/8, 1/1/9, ...
-
-SOLUTIONS POSSIBLES:
-  1. Reduire nombre connexions par switch
-  2. Restructurer topologie (ajouter switches intermediaires)
-  3. Utiliser LAG/LACP pour agreger liens
-  4. Certains ports peuvent ne pas etre critiques
-
-============================================================
-
-AVERTISSEMENT: La topologie generee peut ne pas fonctionner
-sur EVE-NG en raison de depassements limites ports.
-
-Voulez-vous continuer la generation malgre tout ? (o/n): _
-```
-
-### Injection configs base64
-
-**Avec dossier configs:**
-```bash
-python3 python/phy2vir/LLDPToUNL.py lldp/ topology.unl configs_clean/
-```
-
-Le script:
-1. Cherche `SWITCH_NAME.conf` dans `configs_clean/`
-2. Lit contenu
-3. Encode en base64
-4. Embarque dans fichier UNL
-
-**Sans dossier configs:**
-```bash
-python3 python/phy2vir/LLDPToUNL.py lldp/ topology.unl
-```
-
-Fichier UNL genere sans configs embarquees.
-Configs a copier manuellement dans EVE-NG.
-
-**Correspondance noms:**
-- Fichier LLDP: `lldp-SWB-CHE-LAB-1.conf` -> Nom switch: `SWB-CHE-LAB-1`
-- Fichier config: `SWB-CHE-LAB-1.conf`
-
-Script normalise casse (SWB-CHE-LAB-1 = swb-che-lab-1).
-
-### Comportements speciaux
-
-**Normalisation noms:**
-- `SWB-CHE-LAB-1` = `swb-che-lab-1` = `SwB-ChE-LaB-1`
-
-**Deduplication connexions:**
-- `A:1 -> B:2` + `B:2 -> A:1` = 1 seule connexion
-
-**Connexions ignorees:**
-- Connexions management (`port mgmt`)
-- Equipements non-Aruba (ex: `6300`, `GS1350`)
-
-**Positionnement nodes:**
-- 4 nodes par ligne
-- Espacement: 200x200 pixels
-
-### Configuration nodes par defaut
+### Configuration nodes
 
 ```
 Type: qemu
@@ -613,7 +377,10 @@ Ethernet: 10 ports
 Console: telnet
 ```
 
-Parametres optimises pour switches virtuels Aruba AOS-CX sur EVE-NG.
+### Connexions ignorees
+
+- Port management (`mgmt`)
+- Equipements non-Aruba (`6300`, `GS1350`)
 
 ---
 
@@ -621,16 +388,12 @@ Parametres optimises pour switches virtuels Aruba AOS-CX sur EVE-NG.
 
 ### Fichier vxlan_config.yaml
 
-Fichier YAML pour limiter VXLANs (max 32 en virtuel):
-
 ```yaml
-# Liste VNI a conserver
 vxlans_to_keep:
   - 100
   - 200
   - 300
 
-# Liste VLANs a conserver
 vlans_to_keep:
   - 10
   - 20
@@ -639,25 +402,12 @@ vlans_to_keep:
 
 ### Comportement
 
-- **Sans fichier YAML**: Tous VXLANs conserves (RISQUE depasser 32)
-- **Avec fichier YAML**: Seuls VXLANs/VLANs specifies conserves
-- **Fichier vide/invalide**: Avertissement + tous VXLANs conserves
+- **Sans fichier:** Tous VXLANs conserves (risque > 32)
+- **Avec fichier:** Seuls VXLANs/VLANs specifies conserves
 
 ### Emplacement
 
-Par defaut, script cherche `vxlan_config.yaml` dans:
-- Meme dossier que ArubaConfigCleaner.py
-- Ou chemin specifie en argument
-
-### Usage
-
-```bash
-# Avec fichier par defaut
-python3 python/phy2vir/ArubaConfigCleaner.py configs/ output/
-
-# Avec fichier personnalise
-python3 python/phy2vir/ArubaConfigCleaner.py configs/ output/ custom_vxlan.yaml
-```
+Par defaut: `python/phy2vir/vxlan_config.yaml`
 
 ---
 
@@ -665,160 +415,38 @@ python3 python/phy2vir/ArubaConfigCleaner.py configs/ output/ custom_vxlan.yaml
 
 ### Problemes courants
 
-**"Aucun fichier LLDP trouve"**
+| Probleme | Cause | Solution |
+|----------|-------|----------|
+| Aucun fichier LLDP | Nom incorrect | Verifier `lldp-*.conf` |
+| Config non trouvee | Mismatch noms | `lldp-SWITCH.conf` <-> `SWITCH.conf` |
+| Port limit exceeded | > 9 ports | Restructurer topologie ou LAG |
+| VXLAN limit exceeded | > 32 VXLANs | Creer `vxlan_config.yaml` |
+| Structure invalide | Dossiers manquants | Verifier `configs/` et `lldp/` |
+| Hostname reset (Arista) | ZeroTouch | Script injecte `zerotouch disable` |
 
-Causes:
-- Fichiers ne commencent pas par `lldp-`
-- Extension incorrecte (doit etre `.conf`)
-- Fichiers dans mauvais dossier
+### Validation structure
 
-Solutions:
-- Verifier noms fichiers: `lldp-SWITCH.conf`
-- Verifier extension `.conf`
-- Verifier chemin dossier
+```bash
+# Verifier structure
+ls -la data/mon-lab/configs/
+ls -la data/mon-lab/lldp/
 
-**"Config non trouvee pour switch X"**
+# Verifier nommage
+ls data/mon-lab/lldp/lldp-*.conf
+ls data/mon-lab/configs/*.conf
+```
 
-Causes:
-- Mismatch noms entre LLDP et config
-- Fichier config manquant
+### Debug configs base64
 
-Solutions:
-- Verifier correspondance: `lldp-SWITCH.conf` <-> `SWITCH.conf`
-- Verifier presence fichier config
-- Verifier casse (script normalise mais verifier)
+```bash
+# Verifier presence configs dans UNL
+grep -c "<config" mon-lab.unl
 
-**"Port limit exceeded"**
-
-Causes:
-- Switch utilise plus de 9 ports reseau
-
-Solutions:
-- Restructurer topologie (ajouter couche agregation)
-- Utiliser LAG/LACP pour agreger liens
-- Supprimer connexions non critiques
-- Deployer topologie en cascade
-
-**"VXLAN limit exceeded"**
-
-Causes:
-- Plus de 32 VXLANs dans config
-
-Solutions:
-- Creer `vxlan_config.yaml` pour filtrer
-- Conserver seulement VXLANs necessaires pour lab
-- Prioriser VNIs/VLANs critiques
-
-**"Structure invalide"**
-
-Causes:
-- Dossiers `configs/` ou `lldp/` manquants
-- Chemin incorrect
-
-Solutions:
-- Verifier structure: `data/lab/{configs,lldp}`
-- Verifier chemins absolus/relatifs
-- Utiliser guillemets si espaces dans chemins
-
-**"Erreur lecture fichier YAML"**
-
-Causes:
-- Syntaxe YAML incorrecte
-- Fichier corrompu
-
-Solutions:
-- Verifier syntaxe YAML (indentation, tirets)
-- Valider avec parser YAML en ligne
-- Recreer fichier depuis template
+# Devrait retourner nombre de switches avec configs
+```
 
 ---
 
-## Best Practices
-
-### Conception topologie
-
-1. **Planifier pour 9 ports**
-   - Concevoir topologie avec limitation ports des le depart
-   - Compter ports necessaires avant migration
-
-2. **Utiliser LAG/LACP**
-   - Agreger liens multiples ou possible
-   - Reduit nombre ports utilises
-
-3. **Topologie hierarchique**
-   - Utiliser architecture Spine-Leaf adaptee
-   - Ajouter couches agregation si necessaire
-
-### Gestion configs
-
-4. **Filtrer VXLANs**
-   - Conserver seulement VXLANs necessaires
-   - Utiliser `vxlan_config.yaml` systematiquement
-
-5. **Nommage strict**
-   - Suivre convention: `SWITCH.conf` <-> `lldp-SWITCH.conf`
-   - Utiliser noms consistants et descriptifs
-
-6. **Version control**
-   - Tracker configs dans git
-   - Historique modifications
-   - Rollback possible
-
-### Workflow
-
-7. **Tester imports**
-   - Valider fichiers UNL dans instance EVE-NG test
-   - Verifier topologie avant production
-
-8. **Validation etape par etape**
-   - Verifier chaque etape workflow
-   - Ne pas ignorer avertissements
-
-9. **Documentation**
-   - Documenter topologie physique
-   - Documenter adaptations faites
-   - Maintenir mapping ports a jour
-
-### Performance
-
-10. **Optimiser traitement**
-    - Traitement lineaire: ~1s par switch
-    - Batches pour labs multiples
-
-11. **Gestion memoire**
-    - Utilisation minimale (< 100MB pour 10-20 switches)
-    - Pas de contraintes memoire normales
-
-### Securite
-
-12. **Sanitizer configs**
-    - Supprimer passwords sensibles
-    - Nettoyer infos confidentielles
-    - Utiliser configs generiques pour demos
-
----
-
-## Support et contribution
-
-### Support
-
-Pour problemes, questions, suggestions:
-- Creer issue dans repository
-- Inclure messages erreur pertinents
-- Fournir configs exemple (sanitisees)
-
-### Contribution
-
-Contributions bienvenues:
-1. Fork repository
-2. Creer branch feature
-3. Faire modifications avec messages commits clairs
-4. Tester completement
-5. Soumettre pull request
-
----
-
-**Version:** 1.0
-**Derniere mise a jour:** 2024-12
+**Version:** 2.0
+**Lignes de code:** 514
 **Python:** 3.6+
-**Plateforme:** Linux/Unix (teste sur systemes Debian)
