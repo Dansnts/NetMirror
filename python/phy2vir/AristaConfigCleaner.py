@@ -1,27 +1,5 @@
 #!/usr/bin/env python3
-"""
-AristaConfigCleaner
-
-Nettoie les configurations physiques brutes Arista EOS pour environnement virtuel EVE-NG.
-
-Transformations appliquees:
-- Extraction de la config depuis le format Ansible
-- Suppression des passwords admin et radius keys
-- Suppression des commandes non supportees (aaa externe, snmp sensitive, etc.)
-- Remapping des ports physiques vers ports virtuels
-- Nettoyage blocs management non supportes en virtuel
-
-Usage:
-    python3 AristaConfigCleaner.py <input_file_or_dir> [output_dir] [port_mapping_yaml]
-
-Arguments:
-    input_file_or_dir : Fichier .conf ou dossier contenant configs Arista
-    output_dir        : Dossier de sortie (defaut: cleaned_configs/)
-    port_mapping_yaml : Fichier YAML optionnel pour remapping custom
-
-Exemple:
-    python3 AristaConfigCleaner.py configs/ cleaned_configs/
-"""
+"""AristaConfigCleaner - Nettoie configs Arista EOS pour EVE-NG."""
 
 import os
 import sys
@@ -29,411 +7,300 @@ import re
 import yaml
 from pathlib import Path
 
+# Remapping ports physiques -> virtuels
+DEFAULT_PORT_MAPPING = {
+    'Ethernet31/1': 'Ethernet7',
+    'Ethernet32/1': 'Ethernet8',
+    'Ethernet33': 'Ethernet7',
+    'Ethernet34': 'Ethernet8'
+}
 
-def extraire_version_eos(contenu):
-    """Extrait version EOS depuis le contenu du fichier."""
-    for ligne in contenu.split('\n'):
-        if 'device:' in ligne and 'EOS-' in ligne:
-            match = re.search(r'EOS-[\d.M]+', ligne)
-            if match:
-                return match.group(0)
+# Commandes a supprimer (non supportees vEOS)
+SKIP_CMDS = [
+    'service unsupported-transceiver',
+    'transceiver qsfp',
+    'no aaa root',
+    'unsupported speed action',
+    'unsupported error-correction action',
+    'passive-interface Ethernet'
+]
+
+# Blocs entiers a supprimer
+SKIP_BLOCS = [
+    'aaa group server',
+    'aaa authentication',
+    'aaa authorization',
+    'radius-server host',
+    'tacacs-server host',
+    'system l1'
+]
+
+# Lignes a toujours preserver
+PRESERVE = [
+    'hostname ',
+    'boot system',
+    'banner motd',
+    'banner login'
+]
+
+# Patterns de passwords a supprimer
+PWD_PATTERNS = [
+    r'username .* secret',
+    r'enable secret',
+    r'radius-server .* key',
+    r'snmp-server user .* auth .* priv',
+    r'tacacs-server .* key'
+]
+
+
+def extraire_version(contenu):
+    """Extrait la version EOS du fichier."""
+    for l in contenu.split('\n'):
+        if 'device:' in l and 'EOS-' in l:
+            m = re.search(r'EOS-[\d.M]+', l)
+            if m:
+                return m.group(0)
     return "UNKNOWN"
 
 
-def extraire_config_depuis_ansible(contenu):
-    """Extrait config depuis format sortie Ansible."""
+def extraire_config(contenu):
+    """Extrait la config depuis le format Ansible brut."""
     lignes = contenu.split('\n')
-    config_lignes = []
+    result = []
     dans_config = False
 
-    for ligne in lignes:
-        if 'show running-config' in ligne:
+    for l in lignes:
+        if 'show running-config' in l:
             dans_config = True
             continue
 
         if dans_config:
-            if ligne.strip().startswith('command:') or ligne.strip() == '------------------------------------------':
+            if l.strip().startswith('command:') or l.strip() == '--' * 21:
                 break
-
-            if ligne.strip().startswith('response:'):
-                if 'Current configuration:' in ligne:
-                    continue
+            if l.strip().startswith('response:') and 'Current configuration:' in l:
                 continue
+            if not l.strip().startswith('response:'):
+                result.append(l)
 
-            config_lignes.append(ligne)
+    while result and not result[0].strip():
+        result.pop(0)
 
-    while config_lignes and not config_lignes[0].strip():
-        config_lignes.pop(0)
-
-    return '\n'.join(config_lignes)
+    return '\n'.join(result)
 
 
-def supprimer_passwords(config):
-    """Supprime lignes contenant passwords et secrets."""
-    lignes = config.split('\n')
-    lignes_nettoyees = []
+def filtrer_passwords(config):
+    """Supprime les lignes contenant des passwords."""
+    result = []
 
-    patterns_skip = [
-        r'username .* secret',
-        r'enable secret',
-        r'radius-server .* key',
-        r'snmp-server user .* auth .* priv',
-        r'tacacs-server .* key',
-    ]
-
-    for ligne in lignes:
+    for l in config.split('\n'):
         skip = False
-        for pattern in patterns_skip:
-            if re.search(pattern, ligne):
+        for p in PWD_PATTERNS:
+            if re.search(p, l):
                 skip = True
                 break
-
         if not skip:
-            lignes_nettoyees.append(ligne)
+            result.append(l)
 
-    return '\n'.join(lignes_nettoyees)
+    return '\n'.join(result)
 
 
-def supprimer_commandes_non_supportees(config):
-    """Supprime commandes non supportees en environnement virtuel."""
+def filtrer_commandes(config):
+    """Supprime commandes non supportees et blocs AAA/RADIUS/TACACS."""
     lignes = config.split('\n')
-    lignes_nettoyees = []
+    result = []
+    skip = False
+    bloc_indent = 0
 
-    commandes_skip = [
-        'service unsupported-transceiver',
-        'transceiver qsfp',
-        'no aaa root',
-        'unsupported speed action',
-        'unsupported error-correction action',
-        'passive-interface Ethernet',
-    ]
+    for l in lignes:
+        ls = l.strip()
 
-    blocs_skip = [
-        'aaa group server',
-        'aaa authentication',
-        'aaa authorization',
-        'radius-server host',
-        'tacacs-server host',
-        'system l1',
-    ]
-
-    # Lignes critiques a TOUJOURS preserver
-    lignes_preserve = [
-        'hostname ',
-        'boot system',
-        'banner motd',
-        'banner login',
-    ]
-
-    skip_ligne = False
-    bloc_indent_level = 0
-
-    for ligne in lignes:
-        ligne_stripped = ligne.strip()
-
-        # TOUJOURS preserver lignes critiques
-        if any(ligne_stripped.startswith(preserve) for preserve in lignes_preserve):
-            lignes_nettoyees.append(ligne)
+        # Toujours preserver certaines lignes
+        preserve = False
+        for p in PRESERVE:
+            if ls.startswith(p):
+                preserve = True
+                break
+        if preserve:
+            result.append(l)
             continue
 
-        # Check commandes simples
-        if any(cmd in ligne_stripped for cmd in commandes_skip):
+        # Skip commandes individuelles
+        skip_cmd = False
+        for cmd in SKIP_CMDS:
+            if cmd in ls:
+                skip_cmd = True
+                break
+        if skip_cmd:
             continue
 
-        # Check debut blocs
-        if any(ligne_stripped.startswith(bloc) for bloc in blocs_skip):
-            skip_ligne = True
-            # Detecte niveau indentation du bloc (0 si pas d'espaces au debut)
-            bloc_indent_level = len(ligne) - len(ligne.lstrip())
+        # Debut d'un bloc a skipper
+        start_bloc = False
+        for b in SKIP_BLOCS:
+            if ls.startswith(b):
+                start_bloc = True
+                break
+        if start_bloc:
+            skip = True
+            bloc_indent = len(l) - len(l.lstrip())
             continue
 
-        # Check fin blocs
-        if skip_ligne:
-            # Fin bloc si:
-            # - Ligne vide ou '!'
-            # - Nouvelle commande au meme niveau d'indentation ou moins
-            # - Nouvelle interface/router/vrf
-            current_indent = len(ligne) - len(ligne.lstrip()) if ligne.strip() else 0
+        # Gestion du skip de bloc
+        if skip:
+            indent = len(l) - len(l.lstrip()) if ls else 0
 
-            if (ligne_stripped == '!' or
-                ligne_stripped == '' or
-                (current_indent <= bloc_indent_level and ligne_stripped and not ligne.startswith(' ')) or
-                ligne_stripped.startswith('interface ') or
-                ligne_stripped.startswith('router ') or
-                ligne_stripped.startswith('vrf ')):
-                skip_ligne = False
-                bloc_indent_level = 0
-                # Ne pas skip cette ligne, la traiter normalement
-                if ligne_stripped == '!' or ligne_stripped == '':
-                    lignes_nettoyees.append(ligne)
-                    continue
+            # Fin du bloc?
+            if ls in ('!', ''):
+                skip = False
+                result.append(l)
+                continue
+            elif indent <= bloc_indent and ls and not l[0].isspace():
+                skip = False
+            elif ls.startswith(('interface ', 'router ', 'vrf ')):
+                skip = False
             else:
-                # Toujours dans le bloc, skip
                 continue
 
-        lignes_nettoyees.append(ligne)
+        result.append(l)
 
-    return '\n'.join(lignes_nettoyees)
-
-
-def charger_port_mapping(chemin_yaml=None):
-    """Charge configuration port mapping depuis YAML."""
-    if chemin_yaml and os.path.exists(chemin_yaml):
-        try:
-            with open(chemin_yaml, 'r') as f:
-                config = yaml.safe_load(f)
-                return config.get('port_mapping', {})
-        except Exception as e:
-            print(f"ATTENTION: Erreur lecture {chemin_yaml}: {e}")
-
-    # Port mapping par defaut pour vEOS (8 ports Ethernet)
-    # Remappe les ports hauts vers ports bas disponibles
-    return {
-        'Ethernet31/1': 'Ethernet7',
-        'Ethernet32/1': 'Ethernet8',
-        'Ethernet33': 'Ethernet7',
-        'Ethernet34': 'Ethernet8',
-    }
+    return '\n'.join(result)
 
 
-def remapper_ports(config, port_mapping):
-    """Remappe les interfaces selon le mapping fourni."""
-    if not port_mapping:
+def filtrer_externes(config):
+    """Supprime logging/ntp externes."""
+    result = []
+
+    for l in config.split('\n'):
+        if re.search(r'logging .* host|ntp server', l):
+            continue
+        result.append(l)
+
+    return '\n'.join(result)
+
+
+def ajouter_zerotouch(config):
+    """Injecte 'zerotouch disable' apres hostname (evite reset config)."""
+    if 'zerotouch disable' in config:
         return config
 
     lignes = config.split('\n')
-    lignes_remappees = []
+    result = []
+    done = False
 
-    for ligne in lignes:
-        ligne_modifiee = ligne
+    for l in lignes:
+        result.append(l)
 
-        for ancien_port, nouveau_port in port_mapping.items():
-            # Remplace dans definitions interface
-            ligne_modifiee = re.sub(
-                rf'\binterface {re.escape(ancien_port)}\b',
-                f'interface {nouveau_port}',
-                ligne_modifiee
-            )
+        if not done and l.strip().startswith('hostname '):
+            result.append('!')
+            result.append('zerotouch disable')
+            done = True
 
-            # Remplace dans descriptions et references
-            ligne_modifiee = re.sub(
-                rf'\b{re.escape(ancien_port)}\b',
-                nouveau_port,
-                ligne_modifiee
-            )
-
-        lignes_remappees.append(ligne_modifiee)
-
-    return '\n'.join(lignes_remappees)
+    return '\n'.join(result)
 
 
-def limiter_interfaces(config, max_ethernet=8):
-    """Limite le nombre d'interfaces Ethernet au max supporte par virtuel."""
+def charger_port_mapping(yaml_path):
+    """Charge le mapping de ports depuis YAML."""
+    if yaml_path and os.path.exists(yaml_path):
+        try:
+            with open(yaml_path) as f:
+                data = yaml.safe_load(f)
+                return data.get('port_mapping', DEFAULT_PORT_MAPPING)
+        except:
+            pass
+
+    return DEFAULT_PORT_MAPPING
+
+
+def remapper_ports(config, mapping):
+    """Applique le remapping des ports."""
+    for old, new in mapping.items():
+        config = re.sub(rf'\b{re.escape(old)}\b', new, config)
+    return config
+
+
+def limiter_interfaces(config, max_eth=8):
+    """Supprime interfaces Ethernet > max_eth (limite vEOS)."""
     lignes = config.split('\n')
-    lignes_filtrees = []
-    interface_actuelle = None
-    dans_interface = False
-    interface_count = {}
+    result = []
+    skip = False
 
-    for ligne in lignes:
-        ligne_stripped = ligne.strip()
-
-        # Detecte debut interface Ethernet
-        if ligne_stripped.startswith('interface Ethernet'):
-            match = re.search(r'interface Ethernet(\d+)', ligne_stripped)
-            if match:
-                num = int(match.group(1))
-                interface_actuelle = num
-
-                if num > max_ethernet:
-                    dans_interface = True
+    for l in lignes:
+        if l.strip().startswith('interface Ethernet'):
+            m = re.search(r'Ethernet(\d+)', l)
+            if m:
+                if int(m.group(1)) > max_eth:
+                    skip = True
                     continue
                 else:
-                    dans_interface = False
-                    lignes_filtrees.append(ligne)
-            else:
-                lignes_filtrees.append(ligne)
+                    skip = False
 
-        # Detecte fin interface
-        elif ligne_stripped == '!' and dans_interface:
-            dans_interface = False
+        elif l.strip() == '!' and skip:
+            skip = False
             continue
 
-        # Skip lignes dans interface a filtrer
-        elif dans_interface:
+        elif skip:
             continue
 
-        else:
-            lignes_filtrees.append(ligne)
+        result.append(l)
 
-    return '\n'.join(lignes_filtrees)
-
-
-def nettoyer_logging_externe(config):
-    """Supprime les logging vers serveurs externes."""
-    lignes = config.split('\n')
-    lignes_nettoyees = []
-
-    for ligne in lignes:
-        if re.search(r'logging .* host', ligne):
-            continue
-        lignes_nettoyees.append(ligne)
-
-    return '\n'.join(lignes_nettoyees)
+    return '\n'.join(result)
 
 
-def nettoyer_ntp_externe(config):
-    """Supprime les serveurs NTP externes."""
-    lignes = config.split('\n')
-    lignes_nettoyees = []
-
-    for ligne in lignes:
-        if re.search(r'ntp server', ligne):
-            continue
-        lignes_nettoyees.append(ligne)
-
-    return '\n'.join(lignes_nettoyees)
-
-
-def ajouter_commandes_virtuel(config):
-    """Ajoute commandes necessaires pour environnement virtuel."""
-    lignes = config.split('\n')
-    nouvelles_lignes = []
-
-    # Trouver position apres hostname pour inserer
-    hostname_trouve = False
-    zerotouch_present = False
-
-    # Check si zerotouch disable deja present
-    for ligne in lignes:
-        if 'zerotouch disable' in ligne:
-            zerotouch_present = True
-            break
-
-    for ligne in lignes:
-        nouvelles_lignes.append(ligne)
-
-        # Ajouter zerotouch disable apres hostname
-        if not hostname_trouve and ligne.strip().startswith('hostname '):
-            hostname_trouve = True
-            if not zerotouch_present:
-                nouvelles_lignes.append('!')
-                nouvelles_lignes.append('zerotouch disable')
-
-    return '\n'.join(nouvelles_lignes)
-
-
-def nettoyer_config_arista(fichier_entree, fichier_sortie, port_mapping_yaml=None):
-    """Nettoie une config Arista pour environnement virtuel."""
-
-    print(f"\nTraitement de {os.path.basename(fichier_entree)}...")
-
-    with open(fichier_entree, 'r', encoding='utf-8', errors='ignore') as f:
+def nettoyer_config(fichier_in, fichier_out, port_yaml=None):
+    """Pipeline complet de nettoyage."""
+    with open(fichier_in, 'r', encoding='utf-8', errors='ignore') as f:
         contenu = f.read()
 
-    version = extraire_version_eos(contenu)
-    print(f"  Version EOS detectee: {version}")
+    config = extraire_config(contenu) or contenu
+    config = filtrer_passwords(config)
+    config = filtrer_commandes(config)
+    config = filtrer_externes(config)
+    config = ajouter_zerotouch(config)
+    config = remapper_ports(config, charger_port_mapping(port_yaml))
+    config = limiter_interfaces(config)
 
-    # Etape 1: Extraction depuis format Ansible
-    config = extraire_config_depuis_ansible(contenu)
-    if not config.strip():
-        config = contenu
-    print("  - Extraction config depuis format Ansible")
-
-    # Etape 2: Suppression passwords
-    config = supprimer_passwords(config)
-    print("  - Suppression passwords admin et radius keys")
-
-    # Etape 3: Suppression commandes non supportees
-    config = supprimer_commandes_non_supportees(config)
-    print("  - Suppression commandes non supportees (aaa, radius, transceiver)")
-
-    # Etape 4: Nettoyage logging et NTP externes
-    config = nettoyer_logging_externe(config)
-    config = nettoyer_ntp_externe(config)
-    print("  - Suppression logging et NTP externes")
-
-    # Etape 5: Ajout commandes pour virtuel (zerotouch disable)
-    config = ajouter_commandes_virtuel(config)
-    print("  - Ajout 'zerotouch disable' pour environnement virtuel")
-
-    # Etape 6: Remapping ports
-    port_mapping = charger_port_mapping(port_mapping_yaml)
-    if port_mapping:
-        config = remapper_ports(config, port_mapping)
-        print(f"  - Remapping ports applique ({len(port_mapping)} mappings)")
-
-    # Etape 7: Limitation interfaces
-    config = limiter_interfaces(config, max_ethernet=8)
-    print("  - Limitation interfaces Ethernet (max 8 pour vEOS)")
-
-    # Ecriture
-    with open(fichier_sortie, 'w', encoding='utf-8') as f:
+    with open(fichier_out, 'w', encoding='utf-8') as f:
         f.write(config)
 
-    print(f"  [OK] Config nettoyee: {fichier_sortie}\n")
+    print(f"[OK] {Path(fichier_in).name}")
 
 
 def main():
-    """Point d'entree du script."""
-
     if len(sys.argv) < 2:
-        print(__doc__)
-        print("\nERREUR: Argument input manquant\n")
+        print("Usage: python3 AristaConfigCleaner.py <input> [output_dir] [port_mapping.yaml]")
         sys.exit(1)
 
     input_path = Path(sys.argv[1])
     output_dir = Path(sys.argv[2]) if len(sys.argv) > 2 else Path("cleaned_configs")
-    port_mapping_yaml = sys.argv[3] if len(sys.argv) > 3 else None
+    port_yaml = sys.argv[3] if len(sys.argv) > 3 else None
 
     if not input_path.exists():
-        print(f"ERREUR: Chemin introuvable: {input_path}")
+        print(f"ERREUR: {input_path} introuvable")
         sys.exit(1)
 
-    # Creer dossier sortie
     output_dir.mkdir(parents=True, exist_ok=True)
 
-    print("="*60)
-    print("=== Arista Config Cleaner ===")
-    print("="*60)
-    print(f"\nInput : {input_path}")
-    print(f"Output: {output_dir}")
-    if port_mapping_yaml:
-        print(f"Port mapping: {port_mapping_yaml}")
-    print()
-
-    # Traiter fichier ou dossier
-    fichiers = []
+    # Collecter fichiers
     if input_path.is_file():
         fichiers = [input_path]
-    elif input_path.is_dir():
+    else:
         fichiers = list(input_path.glob("*.conf"))
 
     if not fichiers:
-        print("ERREUR: Aucun fichier .conf trouve")
+        print("Aucun fichier .conf trouve")
         sys.exit(1)
 
-    print(f"Fichiers a traiter: {len(fichiers)}\n")
-
-    # Confirmation
-    reponse = input("Continuer? [o/N]: ").strip().lower()
-    if reponse != 'o':
-        print("Annule.")
+    print(f"\n{len(fichiers)} fichier(s) a traiter")
+    if input("Continuer? (o/n): ").strip().lower() != 'o':
         sys.exit(0)
 
     # Traiter chaque fichier
-    for fichier in fichiers:
-        fichier_sortie = output_dir / fichier.name
+    for f in fichiers:
         try:
-            nettoyer_config_arista(fichier, fichier_sortie, port_mapping_yaml)
+            nettoyer_config(f, output_dir / f.name, port_yaml)
         except Exception as e:
-            print(f"ERREUR lors du traitement de {fichier.name}: {e}\n")
+            print(f"ERREUR {f.name}: {e}")
 
-    print("="*60)
-    print(f"[OK] Traitement termine")
-    print(f"[OK] Configs nettoyees dans: {output_dir.absolute()}")
-    print("="*60)
-    print()
+    print(f"\n[OK] Configs dans: {output_dir.absolute()}")
 
 
 if __name__ == "__main__":
