@@ -1,0 +1,3 @@
+creation_rules:
+  - path_regex: python/eveApi/secrets\.enc\.yaml$
+    age: age1k3wsf2p8ke25gct5crla0a5fz4ka7cfhsmaxp9c784zgmm7zaagq95m643

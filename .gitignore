@@ -25,3 +25,7 @@ Thumbs.db
 # Student Custom
 api/
 python/output
+
+# Secrets (see docs/EVE_API_SECRETS.md) - never commit decrypted values or private keys
+.sops/
+python/eveApi/secrets.yaml

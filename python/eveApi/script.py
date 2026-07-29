@@ -1,12 +1,38 @@
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
 from eve_ng_api import EveNgAPI
 
-BASE_URL = "https://eve-ng1.einet.ch"
-USERNAME = "student"
-PASSWORD = "***REMOVED-SECRET***"
+SECRETS_FILE = Path(__file__).parent / "secrets.enc.yaml"
+PROJECT_AGE_KEY = Path(__file__).parent.parent.parent / ".sops" / "age-key.txt"
 LAB_PATH = "Arista%20DC.unl"  # Adjust this if needed
 
+
+def load_secrets():
+    """Decrypt base_url/username/password via SOPS (see docs/EVE_API_SECRETS.md)."""
+    env = os.environ.copy()
+    if "SOPS_AGE_KEY_FILE" not in env and PROJECT_AGE_KEY.exists():
+        env["SOPS_AGE_KEY_FILE"] = str(PROJECT_AGE_KEY)
+
+    try:
+        result = subprocess.run(
+            ["sops", "--decrypt", "--output-type", "json", str(SECRETS_FILE)],
+            capture_output=True, text=True, check=True, env=env
+        )
+    except FileNotFoundError:
+        sys.exit("Erreur: 'sops' introuvable. Voir docs/EVE_API_SECRETS.md pour l'installation.")
+    except subprocess.CalledProcessError as e:
+        sys.exit(f"Erreur dechiffrement de {SECRETS_FILE}: {e.stderr}")
+
+    return json.loads(result.stdout)
+
+
 def main():
-    eve = EveNgAPI(BASE_URL, USERNAME, PASSWORD, verify_ssl=False)
+    secrets = load_secrets()
+    eve = EveNgAPI(secrets["base_url"], secrets["username"], secrets["password"], verify_ssl=False)
     eve.login()
     print("[+] Connected to EVE-NG")
 
@@ -68,7 +94,6 @@ def main():
             filename = input("Enter file name (default: config.yaml): ") or "config.yaml"
             result = eve.export_config(lab_path, filename)
             print(result)
-
 
         elif choice == "0":
             eve.logout()
