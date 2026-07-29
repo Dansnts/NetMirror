@@ -204,8 +204,8 @@ def charger_port_mapping(yaml_path):
             with open(yaml_path) as f:
                 data = yaml.safe_load(f)
                 return data.get('port_mapping', DEFAULT_PORT_MAPPING)
-        except:
-            pass
+        except (OSError, yaml.YAMLError) as e:
+            print(f"ATTENTION: {yaml_path} illisible ({e}), mapping par defaut utilise")
 
     return DEFAULT_PORT_MAPPING
 

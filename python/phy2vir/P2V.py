@@ -46,12 +46,12 @@ class P2VConverter:
                     print(f"[OK] {len(files)} fichier(s) {name}")
 
         if errors:
-            print(f"\nERREURS:")
+            print("\nERREURS:")
             for e in errors:
                 print(f"  - {e}")
             return False
 
-        print(f"\n[OK] Structure valide\n")
+        print("\n[OK] Structure valide\n")
         return True
 
     def convert_configs(self):
@@ -147,10 +147,10 @@ class P2VConverter:
             print(f"\n{'='*60}")
             print("CONVERSION P2V TERMINEE")
             print(f"{'='*60}\n")
-            print(f"Fichiers:")
+            print("Fichiers:")
             print(f"  - UNL: {os.path.abspath(self.output_unl)}")
             print(f"  - ZIP: {os.path.abspath(zip_path)}")
-            print(f"\nImport EVE-NG: Import -> Browse -> .zip -> Demarrer")
+            print("\nImport EVE-NG: Import -> Browse -> .zip -> Demarrer")
             print(f"{'='*60}\n")
 
         except Exception as e:
@@ -169,7 +169,7 @@ def main():
         sys.exit(1)
 
     input_dir = sys.argv[1]
-    output_unl = sys.argv[2] if len(sys.argv) > 2 else "lab-ready.unl"
+    output_unl = sys.argv[2] if len(sys.argv) > 2 else "output.unl"
 
     converter = P2VConverter(input_dir, output_unl)
     converter.run()

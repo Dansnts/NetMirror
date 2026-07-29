@@ -144,8 +144,8 @@ class LLDPToUNL:
                 try:
                     content = p.read_text(encoding='utf-8')
                     return base64.b64encode(content.encode()).decode()
-                except:
-                    pass
+                except OSError as e:
+                    print(f"ATTENTION: lecture de {p} impossible ({e})")
 
         return None
 
@@ -284,7 +284,7 @@ def main():
         sys.exit(1)
 
     lldp_path = sys.argv[1]
-    output = sys.argv[2] if len(sys.argv) > 2 else "output_topology.unl"
+    output = sys.argv[2] if len(sys.argv) > 2 else "output.unl"
     configs = sys.argv[3] if len(sys.argv) > 3 else None
 
     # Collecter fichiers LLDP
