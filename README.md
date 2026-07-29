@@ -83,7 +83,7 @@ cp /chemin/vers/physique/*.conf data/my-lab/configs/
 cp /chemin/vers/lldp/lldp-*.conf data/my-lab/lldp/
 
 # 3. Lancer conversion P2V automatisee
-python3 python/phy2vir/P2V_Complete.py data/my-lab my-lab.unl
+python3 python/phy2vir/P2V.py data/my-lab my-lab.unl
 
 # 4. Importer fichier UNL genere dans EVE-NG
 # Le fichier contient topologie + configurations encodees en base64
@@ -109,14 +109,20 @@ Le nom de base doit etre identique entre fichiers config et LLDP.
 ```
 sdn-p2v-eveng/
 |-- python/
-|   `-- phy2vir/                    # Outils de conversion P2V
-|       |-- P2V_Complete.py         # Script d'orchestration principal
-|       |-- ArubaConfigCleaner.py   # Nettoyage configs physiques
-|       |-- LLDPToUNL.py            # Generation de topologie
-|       `-- vxlan_config.yaml       # Config filtrage VXLAN
+|   |-- phy2vir/                    # Outils de conversion P2V
+|   |   |-- P2V.py                  # Script d'orchestration principal
+|   |   |-- ArubaConfigCleaner.py   # Nettoyage configs Aruba AOS-CX
+|   |   |-- AristaConfigCleaner.py  # Nettoyage configs Arista EOS
+|   |   |-- LLDPToUNL.py            # Generation de topologie
+|   |   `-- vxlan_config.yaml       # Config filtrage VXLAN
+|   `-- eveApi/                     # Client API EVE-NG
+|       |-- eve_ng_api.py           # Wrapper API REST EVE-NG
+|       |-- script.py               # Menu interactif (labs/nodes)
+|       `-- secrets.enc.yaml        # Identifiants chiffres (SOPS)
 |
 |-- docs/                           # Documentation detaillee
-|   `-- DOCUMENTATION.md            # Documentation technique complete
+|   |-- DOCUMENTATION.md            # Documentation technique complete
+|   `-- EVE_API_SECRETS.md          # Gestion des secrets (SOPS/age)
 |
 |-- data/                           # Vos donnees de lab (a creer)
 |   `-- <nom-lab>/
@@ -165,15 +171,15 @@ sdn-p2v-eveng/
 
 ## Documentation des outils
 
-### P2V_Complete.py - Script d'orchestration principal
+### P2V.py - Script d'orchestration principal
 
 Orchestration complete du workflow P2V automatise.
 
 ```bash
-python3 python/phy2vir/P2V_Complete.py <dossier_input> [sortie.unl]
+python3 python/phy2vir/P2V.py <dossier_input> [sortie.unl]
 ```
 
-**Documentation complete:** [docs/DOCUMENTATION.md](docs/DOCUMENTATION.md#p2v_completepy---orchestration)
+**Documentation complete:** [docs/DOCUMENTATION.md](docs/DOCUMENTATION.md#p2vpy---orchestration)
 
 ---
 
@@ -192,7 +198,25 @@ Transforme configurations physiques brutes en configs pretes pour virtuel.
 python3 python/phy2vir/ArubaConfigCleaner.py <input> [dossier_sortie] [vxlan_config.yaml]
 ```
 
-**Documentation complete:** [docs/DOCUMENTATION.md](docs/DOCUMENTATION.md#arubaconfigcleanerpy---nettoyage)
+**Documentation complete:** [docs/DOCUMENTATION.md](docs/DOCUMENTATION.md#arubaconfigcleanerpy---nettoyage-aruba)
+
+---
+
+### AristaConfigCleaner.py - Nettoyage de configuration (Arista EOS)
+
+Equivalent d'ArubaConfigCleaner.py pour les switches Arista EOS (vEOS).
+
+**Transformations cles:**
+- Supprime passwords et blocs AAA/RADIUS/TACACS
+- Injecte `zerotouch disable` pour eviter le reset de config au boot
+- Remappe les ports physiques vers virtuels
+- Limite les interfaces Ethernet (max 8 en virtuel)
+
+```bash
+python3 python/phy2vir/AristaConfigCleaner.py <input> [dossier_sortie] [port_mapping.yaml]
+```
+
+**Documentation complete:** [docs/DOCUMENTATION.md](docs/DOCUMENTATION.md#aristaconfigcleanerpy---nettoyage-arista)
 
 ---
 
@@ -212,6 +236,20 @@ python3 python/phy2vir/LLDPToUNL.py <dossier_lldp> [sortie.unl] [dossier_configs
 ```
 
 **Documentation complete:** [docs/DOCUMENTATION.md](docs/DOCUMENTATION.md#lldptounlpy---generation-topologie)
+
+---
+
+### eve_ng_api.py / script.py - Client API EVE-NG
+
+Petit client Python pour l'API REST d'EVE-NG (hors pipeline P2V): consulter les
+labs, lister/demarrer/arreter des nodes, exporter la config d'un lab en YAML.
+
+```bash
+python3 python/eveApi/script.py
+```
+
+Les identifiants sont chiffres avec SOPS/age plutot que stockes en clair.
+**Configuration:** [docs/EVE_API_SECRETS.md](docs/EVE_API_SECRETS.md)
 
 ---
 
@@ -317,7 +355,7 @@ Construire une automation pour importer topologie et configuration depuis Switch
 |---------|------|--------|---------|
 | 1.1 | 2026-01-07 | Dani Faria dos Santos | Ajout d'un pré-version d'un Cleaner de fichier brute Arista |
 | 1.0 | 2026-01-07 | Fabien Bruchez | exemples configs Arista |
-| 1.0 | 2026-01-07 | Dani Faria dos Santos | Workflow P2V automatise complet (P2V_Complete.py), documentation technique complete, restructuration fichiers (phy2vir/) |
+| 1.0 | 2026-01-07 | Dani Faria dos Santos | Workflow P2V automatise complet (P2V.py), documentation technique complete, restructuration fichiers (phy2vir/) |
 | 0.4 | 2025-12-11 | Dani Faria dos Santos | Generateur UNL de base (LLDPToUNL), reorganisation structure projet, ajout configs switches |
 | 0.3 | 2025-11-26 | Dani Faria dos Santos | Export Raw vers Aruba fonctionnel, connectivite reseau validee, support filtrage VXLAN via YAML |
 | 0.2 | 2025-10-29 | Dani Faria dos Santos | Outils Python initiaux: conversion Ansible vers Aruba, premiers tests API EVE-NG |
